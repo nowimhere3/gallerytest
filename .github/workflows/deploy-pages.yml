@@ -1,0 +1,54 @@
+name: Deploy Gallery to GitHub Pages
+
+on:
+  push:
+    branches:
+      # Explicitly approved live GitHub Pages deployment branch.
+      # Feature branches must never overwrite the live site.
+      - feature/folder-favs
+  workflow_call:
+    inputs:
+      target_ref:
+        description: Branch requested by caller; must match the approved Pages branch.
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/feature/folder-favs') ||
+      (github.event_name == 'workflow_call' && github.ref == 'refs/heads/feature/folder-favs' && inputs.target_ref == 'feature/folder-favs')
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout approved deployment branch
+        uses: actions/checkout@v4
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Assemble static Pages artifact
+        run: |
+          mkdir -p _site
+          cp index.html styles.css .nojekyll _site/
+          cp -r src vendor _site/
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./_site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

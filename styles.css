@@ -280,6 +280,83 @@ input {
   margin: 8px 0 0;
 }
 
+.arcade-engine-sync-panel {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.arcade-sync-meta {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.arcade-sync-actions,
+.arcade-sync-status-actions,
+.arcade-sync-auth-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.arcade-sync-actions button,
+.arcade-sync-status-actions button,
+.arcade-sync-auth-actions button {
+  min-height: 40px;
+}
+
+.arcade-sync-status-card,
+.arcade-sync-auth-panel {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: rgba(255, 255, 255, 0.02);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.arcade-sync-status-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.arcade-sync-status-label {
+  font-size: 0.92rem;
+}
+
+.arcade-sync-status-detail {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.arcade-sync-run-link {
+  margin: 0;
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.arcade-sync-spinner {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 255, 255, 0.2);
+  border-top-color: var(--accent);
+  animation: arcade-sync-spin 0.8s linear infinite;
+}
+
+@keyframes arcade-sync-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 /* [N6-4 / ADVANCED-DISCLOSURES]
    [WHY: each advanced function is now its own nested, closed-by-default
     <details> inside .advanced-settings-section — "Advanced means complexity
@@ -5668,6 +5745,11 @@ hr {
   .overlay-btn-automations-menu.is-automation-active::before,
   .workspace-tab-automations[aria-selected="true"]::before {
     animation: none;
+  }
+
+  .arcade-sync-spinner {
+    animation: none;
+    border-color: var(--accent);
   }
 }
 

@@ -1698,7 +1698,7 @@
             <p id="profile-folder-link-result" class="hint" role="status"></p>
           </details>
 
-          <details class="advanced-playback-section">
+          <details id="arcade-animations-details" class="advanced-playback-section">
             <summary>Arcade animations</summary>
             <label for="arcade-animation-order-select" class="hint">Animation order</label>
             <select id="arcade-animation-order-select" class="field-control">
@@ -1707,6 +1707,36 @@
               <option value="shuffle-loop">Shuffle Loop</option>
             </select>
             <p id="arcade-animation-order-helper" class="hint">Every loading animation is picked randomly. Repeats can happen.</p>
+
+            <div id="arcade-engine-sync-panel" class="arcade-engine-sync-panel">
+              <p id="arcade-sync-meta" class="hint arcade-sync-meta"></p>
+              <div class="arcade-sync-actions">
+                <button id="arcade-sync-btn" class="secondary" type="button">Sync Arcade Engine</button>
+                <button id="arcade-sync-auth-btn" class="secondary" type="button" aria-expanded="false" aria-controls="arcade-sync-auth-panel">Owner Key</button>
+              </div>
+              <div id="arcade-sync-status-card" class="arcade-sync-status-card hidden" role="status" aria-live="polite">
+                <div class="arcade-sync-status-row">
+                  <span id="arcade-sync-spinner" class="arcade-sync-spinner hidden" aria-hidden="true"></span>
+                  <strong id="arcade-sync-status-label" class="arcade-sync-status-label"></strong>
+                </div>
+                <p id="arcade-sync-status-detail" class="hint arcade-sync-status-detail"></p>
+                <div id="arcade-sync-status-actions" class="arcade-sync-status-actions hidden">
+                  <button id="arcade-sync-reload-btn" class="secondary hidden" type="button">Reload Gallery</button>
+                  <button id="arcade-sync-retry-btn" class="secondary hidden" type="button">Retry</button>
+                  <a id="arcade-sync-run-link" class="hint arcade-sync-run-link hidden" target="_blank" rel="noopener noreferrer">View workflow run</a>
+                </div>
+              </div>
+              <div id="arcade-sync-auth-panel" class="arcade-sync-auth-panel hidden">
+                <label for="arcade-sync-token-input" class="hint">GitHub Actions owner key (stored in memory only)</label>
+                <input id="arcade-sync-token-input" class="field-control" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…" />
+                <p class="hint">Needs Actions (Read &amp; write) for this repository only. Cleared when this tab closes.</p>
+                <div class="arcade-sync-auth-actions">
+                  <button id="arcade-sync-token-save-btn" class="secondary" type="button">Save &amp; Sync</button>
+                  <button id="arcade-sync-token-clear-btn" class="danger hidden" type="button">Clear Key</button>
+                  <button id="arcade-sync-token-cancel-btn" class="secondary" type="button">Cancel</button>
+                </div>
+              </div>
+            </div>
           </details>
 
           <!-- [STARTUP-MEDIA / N6-4] [STREAMLOOP-INTEGRATION / N6-9]
