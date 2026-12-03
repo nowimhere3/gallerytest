@@ -1,0 +1,166 @@
+name: Sync Arcade Engine
+
+on:
+  workflow_dispatch:
+    inputs:
+      sync_id:
+        description: Client correlation token used to match this exact dispatch.
+        required: false
+        type: string
+        default: manual
+      engine_ref:
+        description: Arcade-Engine branch, tag, or commit SHA to sync.
+        required: false
+        type: string
+        default: main
+
+run-name: "Sync Arcade Engine [${{ inputs.sync_id || 'manual' }}]"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: arcade-engine-sync
+  cancel-in-progress: false
+
+env:
+  # Explicitly approved live GitHub Pages deployment branch.
+  APPROVED_DEPLOY_BRANCH: feature/folder-favs
+  LIVE_UPSTREAM_URL: https://nowimhere3.github.io/gallerytest/vendor/arcade-engine/UPSTREAM.json
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.publish.outputs.changed }}
+      should_deploy: ${{ steps.publish.outputs.should_deploy }}
+      commit_sha: ${{ steps.publish.outputs.commit_sha }}
+      scene_count: ${{ steps.publish.outputs.scene_count }}
+      deployment_status: ${{ steps.publish.outputs.deployment_status }}
+    steps:
+      - name: Checkout target branch
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Validate private engine token configuration
+        env:
+          ARCADE_ENGINE_READ_TOKEN: ${{ secrets.ARCADE_ENGINE_READ_TOKEN }}
+        run: |
+          if [ -z "$ARCADE_ENGINE_READ_TOKEN" ]; then
+            echo "::error::Missing ARCADE_ENGINE_READ_TOKEN repository secret."
+            exit 1
+          fi
+
+      - name: Configure ephemeral git auth for private Arcade-Engine
+        env:
+          ARCADE_ENGINE_READ_TOKEN: ${{ secrets.ARCADE_ENGINE_READ_TOKEN }}
+        run: |
+          AUTH_B64=$(printf 'x-access-token:%s' "$ARCADE_ENGINE_READ_TOKEN" | base64 | tr -d '\n')
+          git config --global http.https://github.com/nowimhere3/Arcade-Engine.git.extraheader "Authorization: Basic $AUTH_B64"
+
+      - name: Sync and validate runtime snapshot from Arcade-Engine
+        run: node tools/update-arcade-engine.mjs --ref "${{ inputs.engine_ref || 'main' }}"
+
+      - name: Clear ephemeral git auth
+        if: always()
+        run: git config --global --unset-all http.https://github.com/nowimhere3/Arcade-Engine.git.extraheader || true
+
+      - name: Verify connector and Gallery contracts
+        run: |
+          node tools/update-arcade-engine.mjs --check
+          node tools/test-arcade-engine-connector.mjs
+          node tools/test-arcade-engine-sync.mjs
+          node tools/check-dom-contract.js
+          node tools/test-micro-arcade-animation-order.mjs
+
+      - name: Check repository diff and deployed site parity
+        id: publish
+        run: |
+          ENGINE_SHA=$(node -e "const u=JSON.parse(require('fs').readFileSync('vendor/arcade-engine/UPSTREAM.json','utf8')); console.log(u.commit);")
+          SCENE_COUNT=$(node -e "const u=JSON.parse(require('fs').readFileSync('vendor/arcade-engine/UPSTREAM.json','utf8')); console.log(u.sceneCount);")
+          echo "commit_sha=$ENGINE_SHA" >> "$GITHUB_OUTPUT"
+          echo "scene_count=$SCENE_COUNT" >> "$GITHUB_OUTPUT"
+
+          IS_APPROVED_BRANCH=false
+          if [ "${GITHUB_REF_NAME}" = "${APPROVED_DEPLOY_BRANCH}" ]; then
+            IS_APPROVED_BRANCH=true
+          fi
+
+          if [ -n "$(git status --porcelain vendor/arcade-engine)" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            if [ "$IS_APPROVED_BRANCH" = "true" ]; then
+              echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+              echo "deployment_status=pending-deploy" >> "$GITHUB_OUTPUT"
+            else
+              echo "should_deploy=false" >> "$GITHUB_OUTPUT"
+              echo "deployment_status=skipped-non-deploy-branch" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            if [ "$IS_APPROVED_BRANCH" = "true" ]; then
+              LIVE_CHECK=$(node -e "
+                const fs = require('fs');
+                const local = JSON.parse(fs.readFileSync('vendor/arcade-engine/UPSTREAM.json', 'utf8'));
+                (async () => {
+                  try {
+                    const res = await fetch(process.env.LIVE_UPSTREAM_URL + '?cb=' + Date.now());
+                    if (!res.ok) { console.log('stale:http_' + res.status); return; }
+                    const live = await res.json();
+                    if (
+                      live.commit !== local.commit ||
+                      live.sceneCount !== local.sceneCount ||
+                      JSON.stringify(live.files) !== JSON.stringify(local.files)
+                    ) {
+                      console.log('stale:mismatch');
+                      return;
+                    }
+                    console.log('current');
+                  } catch {
+                    console.log('stale:fetch_error');
+                  }
+                })();
+              ")
+              if [ "$LIVE_CHECK" = "current" ]; then
+                echo "should_deploy=false" >> "$GITHUB_OUTPUT"
+                echo "deployment_status=current" >> "$GITHUB_OUTPUT"
+              else
+                echo "Live Pages snapshot check returned '$LIVE_CHECK'; triggering Pages deployment."
+                echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+                echo "deployment_status=$LIVE_CHECK" >> "$GITHUB_OUTPUT"
+              fi
+            else
+              echo "should_deploy=false" >> "$GITHUB_OUTPUT"
+              echo "deployment_status=skipped-non-deploy-branch" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
+      - name: Commit and push updated engine snapshot
+        if: steps.publish.outputs.changed == 'true'
+        run: |
+          SHORT_SHA=$(printf '%s' "${{ steps.publish.outputs.commit_sha }}" | cut -c1-7)
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add vendor/arcade-engine
+          git commit -m "chore(arcade): sync Arcade-Engine to ${SHORT_SHA} (${{ steps.publish.outputs.scene_count }} scenes)"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
+
+      - name: Already up to date
+        if: steps.publish.outputs.changed == 'false' && steps.publish.outputs.should_deploy == 'false' && github.ref_name == env.APPROVED_DEPLOY_BRANCH
+        run: echo "Repository and live Pages deployment already match commit ${{ steps.publish.outputs.commit_sha }} (${{ steps.publish.outputs.scene_count }} scenes)."
+
+  deploy:
+    needs: sync
+    if: needs.sync.outputs.should_deploy == 'true' && github.ref == 'refs/heads/feature/folder-favs'
+    uses: ./.github/workflows/deploy-pages.yml
+    with:
+      target_ref: ${{ github.ref_name }}
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
