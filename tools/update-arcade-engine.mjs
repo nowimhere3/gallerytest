@@ -252,6 +252,7 @@ function acquireSourceTree(options, workRoot) {
   const cloneDir = path.join(workRoot, "upstream");
   fs.mkdirSync(cloneDir, { recursive: true });
   git(["init", "-q"], cloneDir);
+  git(["config", "core.autocrlf", "false"], cloneDir);
   git(["remote", "add", "origin", options.repo], cloneDir);
   try {
     git(["fetch", "--depth", "1", "origin", options.ref], cloneDir);
@@ -522,7 +523,8 @@ function syncUpstream(options) {
     for (const [rel, sourcePath] of closure) {
       const destPath = path.join(stageDir, rel);
       fs.mkdirSync(path.dirname(destPath), { recursive: true });
-      fs.copyFileSync(sourcePath, destPath);
+      const normalized = fs.readFileSync(sourcePath, "utf8").replace(/\r\n/g, "\n");
+      fs.writeFileSync(destPath, normalized, "utf8");
       fileHashes[rel] = sha256File(destPath);
     }
 
