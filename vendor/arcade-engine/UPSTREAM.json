@@ -3,7 +3,7 @@
   "ref": "main",
   "commit": "1df280ecb34400d5f361651f82e7b569b84cdd5d",
   "engineApiVersion": 1,
-  "syncedAt": "2026-12-03T20:45:05.433Z",
+  "syncedAt": "2026-12-03T22:08:28.760Z",
   "sceneCount": 16,
   "scenes": [
     "starfighter",
@@ -24,15 +24,15 @@
     "samurai"
   ],
   "files": {
-    "arcade-scenes.js": "95dbbe7038b0738cdc21552572691292633e6b8b24db7be3f205b6c8c40a469d",
-    "bodhi-tree.js": "c62d86a5b32973d76a85ef7992eb18f56353a7a67fc8a39c4589a3c14678b92c",
-    "dragons-lair.js": "8c82143b6d863d2c969149fe2ffd5fb5df6e47d8cc52b66f6dccec518a5bead6",
-    "engine.js": "6e166523971ebb02c6ada5cfc7f2e39415703b005d615c8f93d3b32ce4ebb9df",
-    "mission-control.js": "506e101781ce1a48b67e5762c256f8cda8e2d2d7c1e49ffb62ea422f564ec412",
-    "pinball-panic.js": "0ff9d218f0fa5596e04be1da3206f321351f7141fe289481592ba4985a5df3aa",
-    "pirates-cove.js": "5a096c2a5cdeb8f8d4555c69001925a69047fd27cdf37ca5ec6a5e8885e1514c",
-    "samurai.js": "42bc06b4c5c25610db1dfea5168646054559ef0d4d41f90dd83a2b82899ba157",
-    "scene-library.js": "7d3a3369266864354f443c596f8729ca8b0c315467879b9aae634b48d46b4cd3",
-    "the-hacker.js": "e480a9d5723d4dab12245408614f640edde20a13aa58025dcdc1b0254b100358"
+    "arcade-scenes.js": "47e88550911e8472d1c3f58142907a2dc82bce9eb1f2537269d36239c1d91afa",
+    "bodhi-tree.js": "f60f045212baae88133ccd6a3cbffc0091f435ebd24f05eaf37c1985b31e26ff",
+    "dragons-lair.js": "d2bcbcc6f94cf0d5742c1beaf8a1eacbc937f80371438e6c37cf4a2f689bb5a7",
+    "engine.js": "d3e99b37664c82428d307b64bebdcd8657b910e291782b63e7b4927d760de35b",
+    "mission-control.js": "679e5c8b266f952dfdb8393692270b9103a198e70ca9ca7cdc9b9bae2bf75309",
+    "pinball-panic.js": "31eacafef8d6b6c99ac18895caed5e081c439703b09f64df6aacca070d961f63",
+    "pirates-cove.js": "ba6d4d70eb877edf037ce84c22b119b6f923c7583c3e525adb90621a10f25dac",
+    "samurai.js": "9c4e22f96ca500c886991819749088c87099e1e3744fe35263bb15d62ea371ab",
+    "scene-library.js": "56b6c07668aad00afbcba955ca53ed15b24bfe804a74fa022d0cc8510614ab97",
+    "the-hacker.js": "97d19f8df45c79022e38e2f2865867c3cd18feb6cc23a35d90f0b2742940f20f"
   }
 }
