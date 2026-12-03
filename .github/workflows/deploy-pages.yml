@@ -25,8 +25,8 @@ concurrency:
 jobs:
   deploy:
     if: >-
-      (github.event_name == 'push' && github.ref == 'refs/heads/feature/folder-favs') ||
-      (github.event_name == 'workflow_call' && github.ref == 'refs/heads/feature/folder-favs' && inputs.target_ref == 'feature/folder-favs')
+      github.ref == 'refs/heads/feature/folder-favs' &&
+      (github.event_name == 'push' || inputs.target_ref == 'feature/folder-favs')
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -34,6 +34,8 @@ jobs:
     steps:
       - name: Checkout approved deployment branch
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.target_ref || github.ref_name }}
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
