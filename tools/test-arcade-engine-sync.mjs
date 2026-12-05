@@ -1,4 +1,3 @@
-import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -71,21 +70,21 @@ function textResponse(text, status = 200) {
   };
 }
 
-const COMMIT_16 = "1df280ecb34400d5f361651f82e7b569b84cdd5d";
-const COMMIT_17 = "2ab391fd455511e60472762093f8c67ac95dee6e";
-const SCENES_16 = Array.from({ length: 16 }, (_, i) => `scene-${i + 1}`);
-const SCENES_17 = [...SCENES_16, "bonus-scene"];
-const FILES_16 = { "engine.js": "// v16 engine\n", "scene-library.js": "// 16 scenes\n" };
-const FILES_17 = { "engine.js": "// v17 engine\n", "scene-library.js": "// 17 scenes\n", "bonus-scene.js": "// bonus\n" };
-const MANIFEST_16 = makeManifest(COMMIT_16, SCENES_16, FILES_16);
-const MANIFEST_17 = makeManifest(COMMIT_17, SCENES_17, FILES_17);
+const installedUpstream = JSON.parse(
+  fs.readFileSync(path.join(ROOT, "vendor", "arcade-engine", "UPSTREAM.json"), "utf8"),
+);
+const expandedScenes = [...installedUpstream.scenes, "gallery-sync-test-bonus"];
+const installedFiles = { "engine.js": "// installed engine\n", "scene-library.js": "// installed registry\n" };
+const expandedFiles = { ...installedFiles, "scene-library.js": "// expanded registry\n", "bonus-scene.js": "// bonus\n" };
+const installedManifest = makeManifest(installedUpstream.commit, installedUpstream.scenes, installedFiles);
+const expandedManifest = makeManifest("2ab391fd455511e60472762093f8c67ac95dee6e", expandedScenes, expandedFiles);
 
 // 1. Auth required & credentials kept strictly in memory (never in sessionStorage)
 {
   const storage = createMemoryStorage();
   const manager = createArcadeEngineSyncManager({
     sessionStorage: storage,
-    initialInstalledCount: 16,
+    initialInstalledCount: installedManifest.sceneCount,
     fetch: async () => {
       throw new Error("Should not fetch without token");
     },
@@ -104,8 +103,7 @@ const MANIFEST_17 = makeManifest(COMMIT_17, SCENES_17, FILES_17);
   let pollCount = 0;
   let deployChecks = 0;
   let reloaded = false;
-  let liveManifest = MANIFEST_16;
-  let liveFiles = FILES_16;
+  let liveManifest = installedManifest;
 
   const mockFetch = async (url, init = {}) => {
     if (url.endsWith("/vendor/arcade-engine/UPSTREAM.json") && !url.includes("github.com") && url.startsWith("./")) {
@@ -156,7 +154,7 @@ const MANIFEST_17 = makeManifest(COMMIT_17, SCENES_17, FILES_17);
     }
     if (url.includes("/contents/vendor/arcade-engine/UPSTREAM.json")) {
       return jsonResponse({
-        content: Buffer.from(JSON.stringify(MANIFEST_17), "utf8").toString("base64"),
+        content: Buffer.from(JSON.stringify(expandedManifest), "utf8").toString("base64"),
       });
     }
     if (url.startsWith("https://nowimhere3.github.io/gallerytest/vendor/arcade-engine/")) {
@@ -164,10 +162,10 @@ const MANIFEST_17 = makeManifest(COMMIT_17, SCENES_17, FILES_17);
       const rel = url.replace("https://nowimhere3.github.io/gallerytest/vendor/arcade-engine/", "");
       if (rel === "UPSTREAM.json") {
         deployChecks += 1;
-        // First check simulates brief CDN propagation lag before commit 17 appears
-        return jsonResponse(deployChecks === 1 ? MANIFEST_16 : MANIFEST_17);
+        // First check simulates brief CDN propagation lag before the expanded snapshot appears
+        return jsonResponse(deployChecks === 1 ? installedManifest : expandedManifest);
       }
-      return textResponse(FILES_17[rel]);
+      return textResponse(expandedFiles[rel]);
     }
     throw new Error(`Unexpected fetch URL: ${url}`);
   };
@@ -178,7 +176,7 @@ const MANIFEST_17 = makeManifest(COMMIT_17, SCENES_17, FILES_17);
     sleep: async () => {},
     pollIntervalMs: 1,
     verifyIntervalMs: 1,
-    initialInstalledCount: 16,
+    initialInstalledCount: installedManifest.sceneCount,
     reload: () => {
       reloaded = true;
     },
@@ -188,7 +186,7 @@ const MANIFEST_17 = makeManifest(COMMIT_17, SCENES_17, FILES_17);
 
   const finalState = await manager.startSync({ token: "secret_pat_123" });
   check(finalState.phase === "complete", `Expected complete, got ${finalState.phase}: ${finalState.detail}`);
-  check(finalState.message === "Sync complete — 17 animations available", "Completion message includes new count");
+  check(finalState.message === `Sync complete — ${expandedManifest.sceneCount} animations available`, "Completion message includes new count");
   check(phases.includes("syncing") && phases.includes("applying"), "Exposed both syncing and applying states");
   check(deployChecks >= 2, "Waited for live deployed manifest to match expected commit");
   check(cacheModesSeen.every((c) => c === "reload"), "Used cache: reload for every deployed verification fetch");
@@ -197,20 +195,19 @@ const MANIFEST_17 = makeManifest(COMMIT_17, SCENES_17, FILES_17);
   manager.triggerReload();
   check(reloaded, "Reload Gallery triggers reload");
 
-  // Simulate post-reload boot confirming 17 scenes active
-  liveManifest = MANIFEST_17;
-  liveFiles = FILES_17;
+  // Simulate post-reload boot confirming the expanded registry is active
+  liveManifest = expandedManifest;
   const managerAfterReload = createArcadeEngineSyncManager({
     sessionStorage: storage,
     fetch: mockFetch,
-    initialInstalledCount: 17,
-    initialScenes: SCENES_17,
+    initialInstalledCount: expandedManifest.sceneCount,
+    initialScenes: expandedManifest.scenes,
   });
   const confirm = await managerAfterReload.confirmReloadIfPending({
-    installedCount: 17,
-    installedScenes: SCENES_17,
+    installedCount: expandedManifest.sceneCount,
+    installedScenes: expandedManifest.scenes,
   });
-  check(confirm?.confirmed === true, "Post-reload confirms active 17-animation library");
+  check(confirm?.confirmed === true, "Post-reload confirms the expanded library");
   check(managerAfterReload.getState().phase === "reloaded-confirmed", "State reflects reloaded confirmation");
 }
 
@@ -221,9 +218,9 @@ const MANIFEST_17 = makeManifest(COMMIT_17, SCENES_17, FILES_17);
     const manager = createArcadeEngineSyncManager({
       sessionStorage: storage,
       sleep: async () => {},
-      initialInstalledCount: 16,
+      initialInstalledCount: installedManifest.sceneCount,
       fetch: async (url) => {
-        if (url.startsWith("./vendor/arcade-engine/UPSTREAM.json")) return jsonResponse(MANIFEST_16);
+        if (url.startsWith("./vendor/arcade-engine/UPSTREAM.json")) return jsonResponse(installedManifest);
         if (url.includes("/dispatches")) return { ok: true, status: 204 };
         if (url.includes("/runs?")) {
           const idMatch = storage.getItem(SYNC_SESSION_STORAGE_KEY);
@@ -239,11 +236,11 @@ const MANIFEST_17 = makeManifest(COMMIT_17, SCENES_17, FILES_17);
           });
         }
         if (url.includes("/contents/vendor/arcade-engine/UPSTREAM.json")) {
-          return jsonResponse({ content: Buffer.from(JSON.stringify(MANIFEST_16), "utf8").toString("base64") });
+          return jsonResponse({ content: Buffer.from(JSON.stringify(installedManifest), "utf8").toString("base64") });
         }
         if (url.endsWith("/UPSTREAM.json")) {
           if (scenario === "missing-404") return textResponse("Not Found", 404);
-          return jsonResponse(makeManifest("0000000000000000000000000000000000000000", SCENES_16, FILES_16));
+          return jsonResponse(makeManifest("0000000000000000000000000000000000000000", installedManifest.scenes, installedFiles));
         }
         throw new Error(`Unexpected URL: ${url}`);
       },
@@ -261,9 +258,9 @@ const MANIFEST_17 = makeManifest(COMMIT_17, SCENES_17, FILES_17);
   const manager = createArcadeEngineSyncManager({
     sessionStorage: storage,
     sleep: async () => {},
-    initialInstalledCount: 16,
+    initialInstalledCount: installedManifest.sceneCount,
     fetch: async (url) => {
-      if (url.startsWith("./vendor/arcade-engine/UPSTREAM.json")) return jsonResponse(MANIFEST_16);
+      if (url.startsWith("./vendor/arcade-engine/UPSTREAM.json")) return jsonResponse(installedManifest);
       if (url.includes("/dispatches")) return { ok: true, status: 204 };
       if (url.includes("/runs?")) {
         const syncId = JSON.parse(storage.getItem(SYNC_SESSION_STORAGE_KEY)).syncId;
@@ -278,11 +275,11 @@ const MANIFEST_17 = makeManifest(COMMIT_17, SCENES_17, FILES_17);
         });
       }
       if (url.includes("/contents/vendor/arcade-engine/UPSTREAM.json")) {
-        return jsonResponse({ content: Buffer.from(JSON.stringify(MANIFEST_16), "utf8").toString("base64") });
+        return jsonResponse({ content: Buffer.from(JSON.stringify(installedManifest), "utf8").toString("base64") });
       }
       if (url.startsWith("https://nowimhere3.github.io/gallerytest/vendor/arcade-engine/")) {
         const rel = url.replace("https://nowimhere3.github.io/gallerytest/vendor/arcade-engine/", "");
-        return rel === "UPSTREAM.json" ? jsonResponse(MANIFEST_16) : textResponse(FILES_16[rel]);
+        return rel === "UPSTREAM.json" ? jsonResponse(installedManifest) : textResponse(installedFiles[rel]);
       }
       throw new Error(`Unexpected URL: ${url}`);
     },
@@ -290,7 +287,7 @@ const MANIFEST_17 = makeManifest(COMMIT_17, SCENES_17, FILES_17);
   await manager.loadInstalledUpstream();
   const res = await manager.startSync({ token: "pat" });
   check(res.phase === "up-to-date", "Genuine match reports Already up to date");
-  check(res.message === "Already up to date (16 animations)", "Reports animation count when up to date");
+  check(res.message === `Already up to date (${installedManifest.sceneCount} animations)`, "Reports animation count when up to date");
 }
 
 // 5. Feature branch run must not report live deployment success
@@ -300,7 +297,7 @@ const MANIFEST_17 = makeManifest(COMMIT_17, SCENES_17, FILES_17);
     sessionStorage: storage,
     targetBranch: "feature/arcade-engine-sync",
     sleep: async () => {},
-    initialInstalledCount: 16,
+    initialInstalledCount: installedManifest.sceneCount,
     fetch: async (url) => {
       if (url.includes("/dispatches")) return { ok: true, status: 204 };
       if (url.includes("/runs?")) {
@@ -328,7 +325,7 @@ const MANIFEST_17 = makeManifest(COMMIT_17, SCENES_17, FILES_17);
   const manager = createArcadeEngineSyncManager({
     sessionStorage: storage,
     sleep: async () => {},
-    initialInstalledCount: 16,
+    initialInstalledCount: installedManifest.sceneCount,
     fetch: async (url) => {
       if (url.includes("/dispatches")) {
         attempt += 1;
@@ -371,7 +368,7 @@ const MANIFEST_17 = makeManifest(COMMIT_17, SCENES_17, FILES_17);
       runId: 601,
       dispatched: true,
       targetBranch: APPROVED_DEPLOY_BRANCH,
-      preSyncCommit: COMMIT_16,
+      preSyncCommit: installedManifest.commit,
       runUrl: "https://example.test/601",
       phase: "applying",
       startedAt: Date.now(),
@@ -381,7 +378,7 @@ const MANIFEST_17 = makeManifest(COMMIT_17, SCENES_17, FILES_17);
   const resumedManager = createArcadeEngineSyncManager({
     sessionStorage: storage,
     sleep: async () => {},
-    initialInstalledCount: 16,
+    initialInstalledCount: installedManifest.sceneCount,
     fetch: async (url) => {
       if (url.endsWith("/actions/runs/601")) {
         return jsonResponse({ id: 601, status: "completed", conclusion: "success", head_branch: APPROVED_DEPLOY_BRANCH, html_url: "https://example.test/601" });
@@ -395,18 +392,18 @@ const MANIFEST_17 = makeManifest(COMMIT_17, SCENES_17, FILES_17);
         });
       }
       if (url.includes("/contents/vendor/arcade-engine/UPSTREAM.json")) {
-        return jsonResponse({ content: Buffer.from(JSON.stringify(MANIFEST_17), "utf8").toString("base64") });
+        return jsonResponse({ content: Buffer.from(JSON.stringify(expandedManifest), "utf8").toString("base64") });
       }
       if (url.startsWith("https://nowimhere3.github.io/gallerytest/vendor/arcade-engine/")) {
         const rel = url.replace("https://nowimhere3.github.io/gallerytest/vendor/arcade-engine/", "");
-        return rel === "UPSTREAM.json" ? jsonResponse(MANIFEST_17) : textResponse(FILES_17[rel]);
+        return rel === "UPSTREAM.json" ? jsonResponse(expandedManifest) : textResponse(expandedFiles[rel]);
       }
       throw new Error(`Unexpected URL: ${url}`);
     },
   });
 
   const resumed = await resumedManager.resumeIfNeeded();
-  check(resumed?.phase === "complete" && resumed.pendingSceneCount === 17, "Resumed sync completes cleanly without token");
+  check(resumed?.phase === "complete" && resumed.pendingSceneCount === expandedManifest.sceneCount, "Resumed sync completes cleanly without token");
   check(storage.getItem(SYNC_SESSION_STORAGE_KEY) === null, "In-flight session cleared after completion");
   check(Boolean(storage.getItem(RELOAD_CONFIRM_STORAGE_KEY)), "Reload handoff record saved");
 }

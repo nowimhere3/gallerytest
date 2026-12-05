@@ -1,4 +1,3 @@
-import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -71,10 +70,12 @@ function renderMockFrame(scene, state, t, host = null) {
 
 // 1. Provenance manifest & file integrity
 const upstream = JSON.parse(fs.readFileSync(path.join(VENDOR_DIR, "UPSTREAM.json"), "utf8"));
+const sceneCount = SCENE_LIBRARY.length;
+const sceneNames = SCENE_LIBRARY.map((scene) => scene.name);
 check(upstream.engineApiVersion === 1, "UPSTREAM.json declares API v1");
-check(upstream.sceneCount === SCENE_LIBRARY.length, "UPSTREAM.json sceneCount matches SCENE_LIBRARY");
+check(upstream.sceneCount === sceneCount, "UPSTREAM.json sceneCount matches SCENE_LIBRARY");
 check(
-  JSON.stringify(upstream.scenes) === JSON.stringify(SCENE_LIBRARY.map((s) => s.name)),
+  JSON.stringify(upstream.scenes) === JSON.stringify(sceneNames),
   "UPSTREAM.json scene list matches SCENE_LIBRARY order",
 );
 check(
@@ -90,11 +91,11 @@ for (const forbidden of ["workshop.js", "player.js", "micro-arcade-selector.js"]
   check(!fs.existsSync(path.join(VENDOR_DIR, forbidden)), `Workshop file excluded: ${forbidden}`);
 }
 
-// 2. Runtime v1 API and all 16 scenes render cleanly
+// 2. Runtime v1 API and rendering for every registered scene
 check(ENGINE_API_VERSION === 1, "ENGINE_API_VERSION is 1");
 check(ARCADE_WIDTH === 160 && ARCADE_HEIGHT === 64 && ARCADE_FRAME_MS === 33, "Arcade dimensions/clock match");
 check(typeof ARCADE_BG === "string" && Boolean(ARCADE_INK[1] && ARCADE_INK[2] && ARCADE_INK[3]), "Arcade palette present");
-check(Object.isFrozen(SCENE_LIBRARY) && SCENE_LIBRARY.length === 16, "SCENE_LIBRARY is frozen with all 16 scenes");
+check(Object.isFrozen(SCENE_LIBRARY) && sceneCount > 0, "SCENE_LIBRARY is frozen and nonempty");
 
 for (const scene of SCENE_LIBRARY) {
   resetSceneBackground(scene);
@@ -119,10 +120,10 @@ check(JSON.stringify(sfCount) !== JSON.stringify(sfBlank), "Starfighter HUD rend
 const sfAfter = renderMockFrame(starfighter, sfState, 500);
 check(JSON.stringify(sfAfter) === JSON.stringify(sfBlank), "Starfighter HUD count does not leak across frames");
 
-// 4. Selector coverage across all 16 scenes
+// 4. Selector coverage across the full registry
 let seqIndex = 0;
 const seqPicked = [];
-for (let i = 0; i < SCENE_LIBRARY.length; i += 1) {
+for (let i = 0; i < sceneCount; i += 1) {
   const res = selectArcadeScene({
     scenes: SCENE_LIBRARY,
     order: ARCADE_ORDER_SEQUENTIAL,
@@ -134,14 +135,14 @@ for (let i = 0; i < SCENE_LIBRARY.length; i += 1) {
   seqPicked.push(res.scene.name);
 }
 check(
-  JSON.stringify(seqPicked) === JSON.stringify(SCENE_LIBRARY.map((s) => s.name)),
+  JSON.stringify(seqPicked) === JSON.stringify(sceneNames),
   "Sequential mode visits every centralized scene in order",
 );
 
 let visited = [];
 let previous = null;
 const shufflePicked = new Set();
-for (let i = 0; i < SCENE_LIBRARY.length; i += 1) {
+for (let i = 0; i < sceneCount; i += 1) {
   const res = selectArcadeScene({
     scenes: SCENE_LIBRARY,
     order: ARCADE_ORDER_SHUFFLE_LOOP,
@@ -153,14 +154,14 @@ for (let i = 0; i < SCENE_LIBRARY.length; i += 1) {
   visited = res.visitedScenes;
   shufflePicked.add(res.scene.name);
 }
-check(shufflePicked.size === SCENE_LIBRARY.length, "Shuffle Loop visits all 16 scenes once before repeating");
+check(shufflePicked.size === sceneCount, "Shuffle Loop visits every scene once before repeating");
 
 const randomPick = selectArcadeScene({
   scenes: SCENE_LIBRARY,
   order: ARCADE_ORDER_TRUE_RANDOM,
-  random: () => 0.99,
+  random: () => (sceneCount - 0.5) / sceneCount,
 });
-check(randomPick.scene === SCENE_LIBRARY[SCENE_LIBRARY.length - 1], "True Shuffle can pick newly added tail scenes");
+check(randomPick.scene === SCENE_LIBRARY.at(-1), "True Shuffle can pick newly added tail scenes");
 
 // 5. Gallery main.js wiring & deduplication check
 const mainSource = fs.readFileSync(path.join(ROOT, "src", "main.js"), "utf8");
@@ -206,55 +207,65 @@ try {
   fs.rmSync(badSource, { recursive: true, force: true });
 }
 
-// 7. Isolated --target sync: automatic 17th scene discovery, no-op detection, and failed-update rollback
+// 7. Isolated --target sync: scene discovery, no-op detection, and failed-update rollback
 const isoWork = fs.mkdtempSync(path.join(os.tmpdir(), "arcade-connector-iso-"));
 try {
   const fakeUpstream = path.join(isoWork, "upstream");
   const fakeTarget = path.join(isoWork, "target");
-  fs.mkdirSync(path.join(fakeUpstream, "src"), { recursive: true });
-  for (const file of fs.readdirSync(VENDOR_DIR)) {
-    if (file.endsWith(".js")) {
-      fs.copyFileSync(path.join(VENDOR_DIR, file), path.join(fakeUpstream, "src", file));
-    }
+  const fakeSource = path.join(fakeUpstream, "src");
+  for (const file of Object.keys(upstream.files)) {
+    const destination = path.join(fakeSource, file);
+    fs.mkdirSync(path.dirname(destination), { recursive: true });
+    fs.copyFileSync(path.join(VENDOR_DIR, file), destination);
   }
+  const manifestPath = path.join(fakeTarget, "UPSTREAM.json");
+  const bonusName = "gallery-connector-test-bonus";
+  const bonusModule = "gallery-connector-test-bonus.js";
+  const bonusPath = path.join(fakeSource, bonusModule);
+  const expandedCount = sceneCount + 1;
 
   const out1 = execFileSync(
     process.execPath,
     [path.join(ROOT, "tools", "update-arcade-engine.mjs"), "--from", fakeUpstream, "--target", fakeTarget],
     { encoding: "utf8" },
   );
-  check(out1.includes("Synced Arcade-Engine (16 scenes"), "Isolated sync writes initial 16 scenes");
-  const up1 = fs.readFileSync(path.join(fakeTarget, "UPSTREAM.json"), "utf8");
+  check(out1.includes(`Synced Arcade-Engine (${sceneCount} scenes,`), "Isolated sync writes the installed scene count");
+  const up1 = fs.readFileSync(manifestPath, "utf8");
 
   const out2 = execFileSync(
     process.execPath,
     [path.join(ROOT, "tools", "update-arcade-engine.mjs"), "--from", fakeUpstream, "--target", fakeTarget],
     { encoding: "utf8" },
   );
-  check(out2.includes("Already up to date (16 scenes"), "Unchanged upstream reports Already up to date");
-  const up2 = fs.readFileSync(path.join(fakeTarget, "UPSTREAM.json"), "utf8");
+  check(out2.includes(`Already up to date (${sceneCount} scenes,`), "Unchanged upstream reports Already up to date");
+  const up2 = fs.readFileSync(manifestPath, "utf8");
   check(up2 === up1, "No-op sync leaves UPSTREAM.json byte-identical (no timestamp churn)");
 
-  // Add a 17th scene and verify automatic discovery
+  // Extend the fixture's public registry without depending on its internal layout.
   fs.writeFileSync(
-    path.join(fakeUpstream, "src", "bonus-scene.js"),
+    bonusPath,
     [
-      "import { ARCADE_INK } from './arcade-scenes.js';",
       "export const BONUS_SCENE = {",
-      "  name: 'bonus-test',",
+      `  name: '${bonusName}',`,
       "  durationMs: 5000,",
       "  stillAtMs: 1000,",
       "  fade: 1,",
-      "  draw(ctx) { ctx.fillStyle = ARCADE_INK[3]; ctx.fillRect(10, 10, 4, 4); },",
+      "  draw(ctx) { ctx.fillStyle = '#ffffff'; ctx.fillRect(10, 10, 4, 4); },",
       "};",
     ].join("\n"),
     "utf8",
   );
-  const libPath = path.join(fakeUpstream, "src", "scene-library.js");
-  const libSrc = fs.readFileSync(libPath, "utf8");
+  const enginePath = path.join(fakeSource, "engine.js");
+  const originalEngine = "gallery-connector-test-engine.js";
+  fs.renameSync(enginePath, path.join(fakeSource, originalEngine));
   fs.writeFileSync(
-    libPath,
-    `import { BONUS_SCENE } from './bonus-scene.js';\n${libSrc.replace("SAMURAI_SCENE,", "SAMURAI_SCENE, BONUS_SCENE,")}`,
+    enginePath,
+    [
+      `import { SCENE_LIBRARY as installedScenes } from './${originalEngine}';`,
+      `import { BONUS_SCENE } from './${bonusModule}';`,
+      `export * from './${originalEngine}';`,
+      "export const SCENE_LIBRARY = Object.freeze([...installedScenes, BONUS_SCENE]);",
+    ].join("\n"),
     "utf8",
   );
 
@@ -263,11 +274,21 @@ try {
     [path.join(ROOT, "tools", "update-arcade-engine.mjs"), "--from", fakeUpstream, "--target", fakeTarget],
     { encoding: "utf8" },
   );
-  check(out3.includes("Synced Arcade-Engine (17 scenes"), "17th scene discovered automatically from scene-library.js");
-  check(fs.existsSync(path.join(fakeTarget, "bonus-scene.js")), "New scene module copied automatically");
+  check(out3.includes(`Synced Arcade-Engine (${expandedCount} scenes,`), "Sync reports one additional scene");
+  const expandedManifestText = fs.readFileSync(manifestPath, "utf8");
+  const expandedManifest = JSON.parse(expandedManifestText);
+  check(expandedManifest.sceneCount === expandedCount, "Manifest records the expanded scene count");
+  check(
+    JSON.stringify(expandedManifest.scenes) === JSON.stringify([...sceneNames, bonusName]),
+    "Manifest preserves installed scene order and appends the new scene",
+  );
+  check(
+    expandedManifest.files[bonusModule] === sha256(path.join(fakeTarget, bonusModule)),
+    "New scene module is copied and recorded in the manifest",
+  );
 
-  // Break the 17th scene and confirm rollback/preservation keeps the working 17-scene target intact
-  fs.writeFileSync(path.join(fakeUpstream, "src", "bonus-scene.js"), "export const BONUS_SCENE = { broken: true };", "utf8");
+  // Break the added scene and verify that the expanded target survives.
+  fs.writeFileSync(bonusPath, "export const BONUS_SCENE = { broken: true };", "utf8");
   let brokenRejected = false;
   try {
     execFileSync(
@@ -278,7 +299,8 @@ try {
   } catch {
     brokenRejected = true;
   }
-  check(brokenRejected, "Invalid 17th scene rejected in staging");
+  check(brokenRejected, "Invalid added scene rejected in staging");
+  check(fs.readFileSync(manifestPath, "utf8") === expandedManifestText, "Failed sync preserves the expanded manifest");
   execFileSync(
     process.execPath,
     [path.join(ROOT, "tools", "update-arcade-engine.mjs"), "--check", "--target", fakeTarget],
