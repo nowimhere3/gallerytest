@@ -1703,10 +1703,12 @@
             <label for="arcade-animation-order-select" class="hint">Animation order</label>
             <select id="arcade-animation-order-select" class="field-control">
               <option value="sequential">Sequential</option>
-              <option value="true-random">True Shuffle</option>
-              <option value="shuffle-loop">Shuffle Loop</option>
+              <option value="shuffle" selected>Shuffle</option>
+              <option value="series-sequential">Series Sequential</option>
+              <option value="series-shuffle">Series Shuffle</option>
+              <option value="shuffle-plus-series">Shuffle + Series</option>
             </select>
-            <p id="arcade-animation-order-helper" class="hint">Every loading animation is picked randomly. Repeats can happen.</p>
+            <p id="arcade-animation-order-helper" class="hint">Plays each animation once before reshuffling.</p>
 
             <div id="arcade-engine-sync-panel" class="arcade-engine-sync-panel">
               <p id="arcade-sync-meta" class="hint arcade-sync-meta"></p>

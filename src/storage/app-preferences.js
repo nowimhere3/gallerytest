@@ -10,6 +10,12 @@
 //
 // One module owns this database; callers (main.js) never call
 // indexedDB.open() directly for this data.
+import {
+  ARCADE_ORDER_SEQUENTIAL,
+  DEFAULT_ARCADE_ANIMATION_ORDER,
+  normalizeArcadeAnimationOrder,
+} from "../runtime/micro-arcade-selector.js";
+
 const DATABASE_NAME = "loop-browser-gallery-preferences";
 const DATABASE_VERSION = 1;
 const STORE_NAME = "preferences";
@@ -61,7 +67,7 @@ const DEFAULT_PRESENTATION = {
 
 const DEFAULT_MICRO_ARCADE = {
   // [PLAYBACK / MICRO-ARCADE / ANIMATION-ORDER]
-  animationOrder: "true-random",
+  animationOrder: DEFAULT_ARCADE_ANIMATION_ORDER,
 };
 
 const DEFAULT_ONBOARDING = {
@@ -287,13 +293,8 @@ function normalizeStartupContexts(startupSource, legacyStreamloopAutoFillPanel) 
 }
 
 function arcadeAnimationOrder(value, temporaryShuffleValue) {
-  if (value === "sequential" || value === "true-random" || value === "shuffle-loop") return value;
-  // Minimal compatibility for the temporary boolean used by the preceding
-  // development pass. The obsolete key is omitted from normalized output.
-  if (value === undefined && typeof temporaryShuffleValue === "boolean") {
-    return temporaryShuffleValue ? "true-random" : "sequential";
-  }
-  return DEFAULT_MICRO_ARCADE.animationOrder;
+  if (value === undefined && temporaryShuffleValue === false) return ARCADE_ORDER_SEQUENTIAL;
+  return normalizeArcadeAnimationOrder(value);
 }
 
 // Missing/malformed/out-of-range fields fall back to defaults individually

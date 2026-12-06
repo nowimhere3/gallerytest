@@ -1,7 +1,7 @@
 """Real Chromium loading-surface regression; isolated profile and test-only module hooks.
 Provider gates hold actual intake at its I/O boundary, never delay production loading.
 """
-import os, sys, threading, http.server, socketserver, tempfile, shutil, json
+import os, sys, threading, http.server, tempfile, shutil, json
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 try:
@@ -17,7 +17,9 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
 HOOKS = '''
 window.__arcadeTest = {
   state: () => ({ loading:isLoadingFiles, raf:arcadeRafId, canvas:arcadeCanvas?.id,
-    scene:!!arcadeCurrentScene, warm:warmStartState, textTimer:mobileTakeoverTextTimer }),
+    scene:arcadeCurrentScene?.name, started:arcadeStartedAt, duration:arcadeCurrentScene?.durationMs,
+    nextSequential:SCENE_LIBRARY[(SCENE_LIBRARY.indexOf(arcadeCurrentScene)+1) % SCENE_LIBRARY.length].name,
+    warm:warmStartState, textTimer:mobileTakeoverTextTimer }),
   arm: (kind, fail=false) => {
     const owner = kind==='files' ? provider : kind==='folder' ? fsaProvider : remoteProvider;
     const key = kind==='files' ? 'loadFromFileList' : kind==='folder' ? 'loadFromDirectoryHandle' : 'loadFromUrls';
@@ -37,7 +39,10 @@ window.__arcadeTest = {
   lateWarm: () => { finishWarmStart('late-release',0); maybeBeginWarmStart(); }
 };
 '''
-server=socketserver.ThreadingTCPServer(('127.0.0.1',0),Quiet)
+class LoadingTestServer(http.server.ThreadingHTTPServer):
+    request_queue_size = 32
+
+server=LoadingTestServer(('127.0.0.1',0),Quiet)
 threading.Thread(target=server.serve_forever,daemon=True).start()
 base=f'http://127.0.0.1:{server.server_address[1]}'
 try:
@@ -48,9 +53,15 @@ try:
         for width, reduced in [(1440,False),(390,False),(1440,True),(390,True)]:
             context=browser.new_context(viewport={'width':width,'height':1000},reduced_motion='reduce' if reduced else 'no-preference')
             page=context.new_page(); errors=[]
+            page.clock.install()
             page.on('pageerror',lambda e:errors.append(str(e)))
             page.route('**/src/main.js',lambda r:r.fulfill(status=200,content_type='text/javascript',body=(ROOT/'src/main.js').read_text(encoding='utf-8')+HOOKS))
-            page.goto(base); page.wait_for_function('!!window.__arcadeTest')
+            page.goto(base)
+            page.wait_for_function('!!window.__arcadeTest', polling=50)
+            page.evaluate("sessionStorage.setItem('bg-micro-arcade-test-index', '1')")
+            page.locator('#arcade-animation-order-select').evaluate("""select => {
+                select.value = 'sequential'; select.dispatchEvent(new Event('change'));
+            }""")
             page.evaluate('''async base => {
               const root=await navigator.storage.getDirectory();
               const dir=await root.getDirectoryHandle('arcade-pictures',{create:true});
@@ -71,6 +82,8 @@ try:
                 page.evaluate('([owner,fail])=>__arcadeTest.arm(owner,fail)',[owner,kind=='failure'])
                 # Loading must take ownership even when warm-up already owns the engine.
                 page.evaluate('()=>__arcadeTest.warm()')
+                if kind=='Open Files':
+                    assert page.evaluate('()=>__arcadeTest.state().scene') == 'projector'
                 trigger('Open Files' if kind=='failure' else kind)
                 page.wait_for_function('typeof window.__releaseArcadeIO === "function" && __arcadeTest.state().loading')
                 canvas_id = 'viewer-loading-canvas' if width>980 else 'mobile-load-canvas'
@@ -97,8 +110,7 @@ try:
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), 'horizontal overflow'
                 # Capture actual painted pixels; moving and reduced-motion scenes must both paint.
                 page.wait_for_function('''id => {const a=document.getElementById(id).getContext('2d').getImageData(0,0,160,64).data;return a.some((v,i)=>i%4!==3 && v>30);}''', arg=canvas_id)
-                if kind=='Open Files' and not reduced:
-                    page.screenshot(path=str(ROOT/'Plumbing SLC'/'Reports'/'Codex'/f'021-viewer-loading-{width}.png'))
+                if kind=='Open Files':
                     # The same in-flight load can cross the responsive boundary.
                     page.set_viewport_size({'width':390 if width>980 else 1440,'height':1000})
                     other='mobile-load-canvas' if width>980 else 'viewer-loading-canvas'
@@ -106,6 +118,17 @@ try:
                     assert page.locator('#'+other).is_visible()
                     page.set_viewport_size({'width':width,'height':1000})
                     page.wait_for_function('id=>__arcadeTest.state().canvas===id',arg=canvas_id)
+                    handoff=page.evaluate('()=>__arcadeTest.state()')
+                    assert handoff['scene']==state['scene'] and handoff['started']==state['started'],handoff
+                    for _ in range(2):
+                        page.clock.fast_forward(handoff['duration'] + 50)
+                        advanced=page.evaluate('()=>__arcadeTest.state()')
+                        expected=handoff['scene'] if reduced else handoff['nextSequential']
+                        assert advanced['scene']==expected,advanced
+                        if not reduced:
+                            assert advanced['started']-handoff['started']>=handoff['duration'],advanced
+                        handoff=advanced
+                    assert page.evaluate("sessionStorage.getItem('bg-micro-arcade-test-index')") == handoff['nextSequential']
                 page.evaluate('()=>{const r=window.__releaseArcadeIO;delete window.__releaseArcadeIO;r();}')
                 page.wait_for_function('!__arcadeTest.state().loading')
                 assert not canvas.is_visible()
@@ -117,8 +140,6 @@ try:
                     page.wait_for_function("document.querySelector('#viewer-stage img')?.naturalWidth>0")
                     assert page.locator('.gallery-panel').is_visible()
                     assert '1 item' in page.locator('#gallery-count').inner_text()
-                    if kind=='Open Files' and not reduced and width>980:
-                        page.screenshot(path=str(ROOT/'Plumbing SLC'/'Reports'/'Codex'/'021-viewer-loaded-1440.png'))
                 print(json.dumps({'viewport':width,'reduced':reduced,'path':kind,'result':'PASS'}),flush=True)
             assert not errors,errors
             context.close()

@@ -87,7 +87,7 @@ import { MediaRuntime } from "./runtime/media-runtime.js";
 import {
   DEFAULT_ARCADE_ANIMATION_ORDER,
   renderArcadeAnimationOrderHelper,
-  selectArcadeScene,
+  createArcadeSceneSelector,
 } from "./runtime/micro-arcade-selector.js";
 import {
   ARCADE_FRAME_MS,
@@ -1984,20 +1984,12 @@ let arcadeCtx = null;
 let arcadeCanvas = null;
 let arcadeState = null;
 let arcadeStartedAt = 0;
-let arcadeLastLoopT = -1;
-let arcadeLastRender = 0;
-
-// [V2-POLISH / MICRO-ARCADE-SCENE-POOL]
-// Session-scoped selection. arcadeCurrentScene is whatever is running now;
-// arcadePreviousScene outlives the session purely so the next selection can
-// exclude it. Selection happens in exactly one place —
-// startArcadeAnimation(), reached only at an explicit host lifecycle edge, so
-// no render, progress tick or loop wrap can ever re-pick.
+let arcadeLastRender = null;
 let arcadeCurrentScene = null;
-let arcadePreviousScene = null;
-// Safe startup default while IndexedDB preferences load asynchronously.
+let nextArcadeScene = null;
+let arcadeSessionOrder = null;
+// Preference changes take effect at the next loading session.
 let arcadeAnimationOrder = DEFAULT_ARCADE_ANIMATION_ORDER;
-let arcadeShuffleLoopVisitedScenes = [];
 
 // [STARTUP-MEDIA / N6-4] [STREAMLOOP-INTEGRATION / N6-6] [STREAMLOOP-INTEGRATION / N6-9]
 // Safe default while IndexedDB preferences load asynchronously — mirrors
@@ -2010,70 +2002,62 @@ let currentStartupPreferences = {
 };
 
 // [PLAYBACK / MICRO-ARCADE / ANIMATION-ORDER]
-// Keep the existing key so sequential review resumes at the same scene across
-// preference and app upgrades.
+// Accept the old numeric cursor and save the next scene's stable ID so a
+// library reorder does not change the resume point.
 const MICRO_ARCADE_INDEX_KEY = "bg-micro-arcade-test-index";
 
 // sessionStorage, deliberately: it is scoped to the tab, dies with it, and
 // needs no schema, migration or cleanup. Wrapped because storage access
 // throws outright in some privacy modes and sandboxed frames, and preference
 // storage must never be able to break a real load.
-function readArcadeTestIndex() {
+function readArcadeSequentialIndex() {
   try {
     const raw = window.sessionStorage.getItem(MICRO_ARCADE_INDEX_KEY);
+    const index = SCENE_LIBRARY.findIndex((scene) => scene.name === raw);
+    if (index >= 0) return index;
+    if (!/^\d+$/.test(raw)) return 0;
     const parsed = Number.parseInt(raw, 10);
-    return Number.isInteger(parsed) && parsed >= 0 ? parsed % SCENE_LIBRARY.length : 0;
+    return Number.isSafeInteger(parsed) ? parsed % SCENE_LIBRARY.length : 0;
   } catch (err) {
     return 0;
   }
 }
 
-function writeArcadeTestIndex(index) {
+function writeArcadeSequentialIndex(index) {
   try {
-    window.sessionStorage.setItem(MICRO_ARCADE_INDEX_KEY, String(index));
+    window.sessionStorage.setItem(MICRO_ARCADE_INDEX_KEY, SCENE_LIBRARY[index].name);
   } catch (err) {
     /* a storage failure must not affect the load */
   }
 }
 
-function pickArcadeScene() {
-  const selection = selectArcadeScene({
-    scenes: SCENE_LIBRARY,
-    order: arcadeAnimationOrder,
-    previousScene: arcadePreviousScene,
-    visitedScenes: arcadeShuffleLoopVisitedScenes,
-    readIndex: readArcadeTestIndex,
-    writeIndex: writeArcadeTestIndex,
-  });
-  const chosen = selection.scene;
-  arcadeShuffleLoopVisitedScenes = selection.visitedScenes;
-  arcadeCurrentScene = chosen;
-  arcadePreviousScene = chosen;
-  return chosen;
+function beginArcadeScene(scene, now) {
+  arcadeCurrentScene = scene;
+  resetSceneBackground(scene);
+  scene.onSessionStart?.();
+  arcadeState = scene.create?.() ?? null;
+  arcadeStartedAt = now;
+  arcadeLastRender = null;
 }
 
 function renderArcadeFrame(now) {
+  if (now - arcadeStartedAt >= arcadeCurrentScene.durationMs) {
+    beginArcadeScene(nextArcadeScene(), now);
+  }
+
+  if (arcadeLastRender === null || now - arcadeLastRender >= ARCADE_FRAME_MS) {
+    // Clamp simulation steps after a refresh stall without shortening the next scene.
+    const dt = arcadeLastRender === null ? ARCADE_FRAME_MS : Math.min(50, now - arcadeLastRender);
+    arcadeLastRender = now;
+
+    const scene = arcadeCurrentScene;
+    const t = now - arcadeStartedAt;
+    scene.update?.(arcadeState, t, dt, now);
+    paintArcadeFrame(arcadeCtx, scene, arcadeState, t, now, false, {
+      loadedCount: mobileLoadLoadedCount,
+    });
+  }
   arcadeRafId = requestAnimationFrame(renderArcadeFrame);
-  if (now - arcadeLastRender < ARCADE_FRAME_MS) return;
-
-  // Clamped so a backgrounded or janked tab resumes with a sane step instead
-  // of teleporting every sprite (which would also let Starfighter's bullets
-  // tunnel through enemies and silently lose the explosion beat).
-  const dt = Math.min(50, arcadeLastRender ? now - arcadeLastRender : ARCADE_FRAME_MS);
-  arcadeLastRender = now;
-
-  const scene = arcadeCurrentScene;
-  const t = (now - arcadeStartedAt) % scene.durationMs;
-
-  // A long load outlasting the scene replays THE SAME scene: only the
-  // scene-local state is rebuilt at the wrap, never the selection.
-  if (t < arcadeLastLoopT) arcadeState = scene.create ? scene.create() : null;
-  arcadeLastLoopT = t;
-
-  if (scene.update) scene.update(arcadeState, t, dt, now);
-  paintArcadeFrame(arcadeCtx, scene, arcadeState, t, now, false, {
-    loadedCount: mobileLoadLoadedCount,
-  });
 }
 
 // Reduced motion: fast-forward the selected scene's own timeline headlessly to
@@ -2081,8 +2065,6 @@ function renderArcadeFrame(now) {
 // Reusing the real simulation means the still is a genuine frame of that
 // scene rather than a separate asset that could drift from it.
 function renderArcadeStill(scene) {
-  if (scene.onSessionStart) scene.onSessionStart();
-  arcadeState = scene.create ? scene.create() : null;
   if (scene.update) {
     for (let t = 0; t <= scene.stillAtMs; t += ARCADE_FRAME_MS) {
       scene.update(arcadeState, t, ARCADE_FRAME_MS, t);
@@ -2094,37 +2076,40 @@ function renderArcadeStill(scene) {
 }
 
 function startArcadeAnimation(canvas) {
-  if (arcadeRafId !== null) return;
   if (arcadeCanvas !== canvas || !arcadeCtx) {
+    const context = canvas?.getContext("2d");
+    if (!context) return;
+    context.imageSmoothingEnabled = false;
+    // A responsive canvas handoff keeps the queue, scene timeline and still frame.
+    if (arcadeCurrentScene && arcadeCanvas) context.drawImage(arcadeCanvas, 0, 0);
     arcadeCanvas = canvas;
-    arcadeCtx = canvas && canvas.getContext ? canvas.getContext("2d") : null;
-    if (!arcadeCtx) return;
-    arcadeCtx.imageSmoothingEnabled = false;
+    arcadeCtx = context;
   }
+  if (arcadeCurrentScene) return;
 
-  const scene = pickArcadeScene();
-  resetSceneBackground(scene);
-  arcadeLastLoopT = -1;
-  arcadeLastRender = 0;
+  if (arcadeSessionOrder !== arcadeAnimationOrder) {
+    arcadeSessionOrder = arcadeAnimationOrder;
+    nextArcadeScene = createArcadeSceneSelector({
+      scenes: SCENE_LIBRARY,
+      order: arcadeSessionOrder,
+      readIndex: readArcadeSequentialIndex,
+      writeIndex: writeArcadeSequentialIndex,
+    });
+  }
+  const scene = nextArcadeScene();
+  if (!scene) return;
+  beginArcadeScene(scene, performance.now());
 
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
     renderArcadeStill(scene);
     return;
   }
-
-  // [V2-POLISH] Per-SESSION setup, distinct from create(): the controller
-  // calls create() again on every loop wrap, so anything that must remain
-  // fixed for the whole load belongs here instead.
-  if (scene.onSessionStart) scene.onSessionStart();
-  arcadeState = scene.create ? scene.create() : null;
-  arcadeStartedAt = performance.now();
   arcadeRafId = requestAnimationFrame(renderArcadeFrame);
 }
 
-// arcadePreviousScene is deliberately NOT cleared here: it must survive to
-// the next startArcadeAnimation() so that call can exclude it.
 function stopArcadeAnimation() {
   arcadeCurrentScene = null;
+  arcadeState = null;
   if (arcadeRafId === null) return;
   cancelAnimationFrame(arcadeRafId);
   arcadeRafId = null;
@@ -2200,8 +2185,6 @@ function startMobileTakeoverAnimation() {
 function syncLoadingArcadeCanvas() {
   if (!isLoadingFiles) return;
   const canvas = isCompactViewport() ? mobileLoadCanvas : viewerLoadingCanvas;
-  if (arcadeCanvas === canvas && arcadeCurrentScene) return;
-  stopArcadeAnimation();
   startArcadeAnimation(canvas);
 }
 
@@ -7932,7 +7915,6 @@ function updateArcadeAnimationOrderHelper() {
 
 arcadeAnimationOrderSelect.addEventListener("change", () => {
   arcadeAnimationOrder = arcadeAnimationOrderSelect.value;
-  arcadeShuffleLoopVisitedScenes = [];
   updateArcadeAnimationOrderHelper();
   saveMicroArcadePreferences({ animationOrder: arcadeAnimationOrder });
 });

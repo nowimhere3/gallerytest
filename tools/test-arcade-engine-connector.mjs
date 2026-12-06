@@ -18,9 +18,11 @@ import {
 } from "../vendor/arcade-engine/engine.js";
 import {
   ARCADE_ORDER_SEQUENTIAL,
-  ARCADE_ORDER_SHUFFLE_LOOP,
-  ARCADE_ORDER_TRUE_RANDOM,
-  selectArcadeScene,
+  ARCADE_ORDER_SERIES_SEQUENTIAL,
+  ARCADE_ORDER_SERIES_SHUFFLE,
+  ARCADE_ORDER_SHUFFLE,
+  ARCADE_ORDER_SHUFFLE_PLUS_SERIES,
+  createArcadeSceneSelector,
 } from "../src/runtime/micro-arcade-selector.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -121,47 +123,15 @@ const sfAfter = renderMockFrame(starfighter, sfState, 500);
 check(JSON.stringify(sfAfter) === JSON.stringify(sfBlank), "Starfighter HUD count does not leak across frames");
 
 // 4. Selector coverage across the full registry
-let seqIndex = 0;
-const seqPicked = [];
-for (let i = 0; i < sceneCount; i += 1) {
-  const res = selectArcadeScene({
-    scenes: SCENE_LIBRARY,
-    order: ARCADE_ORDER_SEQUENTIAL,
-    readIndex: () => seqIndex,
-    writeIndex: (next) => {
-      seqIndex = next;
-    },
-  });
-  seqPicked.push(res.scene.name);
-}
-check(
-  JSON.stringify(seqPicked) === JSON.stringify(sceneNames),
-  "Sequential mode visits every centralized scene in order",
-);
+const nextSequential = createArcadeSceneSelector({ scenes: SCENE_LIBRARY, order: ARCADE_ORDER_SEQUENTIAL });
+const seqPicked = Array.from({ length: sceneCount }, () => nextSequential().name);
+check(JSON.stringify(seqPicked) === JSON.stringify(sceneNames), "Sequential mode visits every registered scene in order");
 
-let visited = [];
-let previous = null;
-const shufflePicked = new Set();
-for (let i = 0; i < sceneCount; i += 1) {
-  const res = selectArcadeScene({
-    scenes: SCENE_LIBRARY,
-    order: ARCADE_ORDER_SHUFFLE_LOOP,
-    previousScene: previous,
-    visitedScenes: visited,
-    random: () => 0,
-  });
-  previous = res.scene;
-  visited = res.visitedScenes;
-  shufflePicked.add(res.scene.name);
+for (const order of [ARCADE_ORDER_SHUFFLE, ARCADE_ORDER_SERIES_SEQUENTIAL, ARCADE_ORDER_SERIES_SHUFFLE, ARCADE_ORDER_SHUFFLE_PLUS_SERIES]) {
+  const nextScene = createArcadeSceneSelector({ scenes: SCENE_LIBRARY, order, random: () => 0 });
+  const picked = Array.from({ length: sceneCount }, () => nextScene().name).sort();
+  check(JSON.stringify(picked) === JSON.stringify([...sceneNames].sort()), `Mode ${order} visits every registered scene once`);
 }
-check(shufflePicked.size === sceneCount, "Shuffle Loop visits every scene once before repeating");
-
-const randomPick = selectArcadeScene({
-  scenes: SCENE_LIBRARY,
-  order: ARCADE_ORDER_TRUE_RANDOM,
-  random: () => (sceneCount - 0.5) / sceneCount,
-});
-check(randomPick.scene === SCENE_LIBRARY.at(-1), "True Shuffle can pick newly added tail scenes");
 
 // 5. Gallery main.js wiring & deduplication check
 const mainSource = fs.readFileSync(path.join(ROOT, "src", "main.js"), "utf8");
