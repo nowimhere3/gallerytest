@@ -1082,6 +1082,41 @@
              toggles which step is visible — do not hide either wrapper
              directly. Do not add a third step; this models exactly one
              disclosure (target confirmation → action choice), not a wizard. -->
+        <div class="gallery-search" role="search" aria-label="Search gallery by filename">
+          <div id="gallery-search-field" class="gallery-search-field hidden">
+            <input
+              id="gallery-search-input"
+              class="gallery-search-input"
+              type="search"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="Search filename…"
+              aria-label="Filter gallery by filename"
+            />
+            <button
+              id="gallery-search-close-btn"
+              class="secondary gallery-search-close-btn"
+              type="button"
+              aria-label="Clear and close search"
+              title="Clear and close search (Esc)"
+            >×</button>
+          </div>
+          <button
+            id="gallery-search-toggle-btn"
+            class="secondary gallery-search-toggle-btn"
+            type="button"
+            aria-label="Search gallery by filename"
+            aria-expanded="false"
+            aria-controls="gallery-search-field"
+            title="Search by filename"
+          >
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="7"></circle>
+              <line x1="20" y1="20" x2="16.2" y2="16.2"></line>
+            </svg>
+          </button>
+        </div>
+
         <div class="gallery-jump-group" role="group" aria-label="Select and navigate to media">
           <div id="gallery-jump-step-select" class="gallery-jump-step">
             <span class="toolbar-filter-label">Select</span>

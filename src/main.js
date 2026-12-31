@@ -548,6 +548,11 @@ const favoriteBtn = document.getElementById("favorite-btn");
 const galleryEmpty = document.getElementById("gallery-empty");
 const galleryGrid = document.getElementById("gallery-grid");
 
+const gallerySearchToggleBtn = document.getElementById("gallery-search-toggle-btn");
+const gallerySearchField = document.getElementById("gallery-search-field");
+const gallerySearchInput = document.getElementById("gallery-search-input");
+const gallerySearchCloseBtn = document.getElementById("gallery-search-close-btn");
+
 const galleryJumpInput = document.getElementById("gallery-jump-input");
 // [UI-REDESIGN / STAGE 6] [GALLERY-TARGET-PROGRESSIVE-FLOW] The valid-range
 // total, a plain non-editable readout next to the target input.
@@ -1555,6 +1560,10 @@ let galleryGeneration = 0;
 let renderedGalleryGeneration = -1;
 let galleryCardEls = [];
 let galleryThumbEls = [];
+let galleryItemNamesLower = [];
+let gallerySearchOpen = false;
+let gallerySearchQuery = "";
+let galleryFirstMatchIndex = -1;
 let galleryObserver = null;
 let galleryJumpTargetIndex = null;
 
@@ -6996,10 +7005,13 @@ function fullRebuildGallery(state) {
   galleryGrid.innerHTML = "";
   galleryCardEls = [];
   galleryThumbEls = [];
+  galleryItemNamesLower = [];
+  galleryFirstMatchIndex = -1;
   galleryJumpTargetIndex = null;
 
   if (!state.items.length) {
     galleryGrid.classList.add("hidden");
+    galleryEmpty.textContent = "No media loaded yet.";
     galleryEmpty.classList.remove("hidden");
     galleryCount.textContent = "0 items";
     return;
@@ -7107,8 +7119,90 @@ function fullRebuildGallery(state) {
     galleryGrid.appendChild(card);
     galleryCardEls.push(card);
     galleryThumbEls.push(thumb);
+    galleryItemNamesLower.push((item.name || "").toLowerCase());
     galleryObserver.observe(thumb);
   });
+
+  applyGallerySearchFilter();
+}
+
+// Compact Gallery-grid presentation filter — toggles visibility on existing
+// galleryCardEls without reloading MediaRuntime or rebuilding DOM nodes.
+// Preserves Favorites, Type, Tag filters, playback state, and shuffle history.
+function applyGallerySearchFilter() {
+  const total = galleryCardEls.length;
+  const trimmed = gallerySearchQuery.trim();
+  const normalized = trimmed.toLowerCase();
+
+  if (!total) {
+    galleryFirstMatchIndex = -1;
+    galleryCount.textContent = "0 items";
+    galleryGrid.classList.add("hidden");
+    galleryEmpty.textContent = "No media loaded yet.";
+    galleryEmpty.classList.remove("hidden");
+    return;
+  }
+
+  let matchCount = 0;
+  let firstMatchIndex = -1;
+
+  for (let i = 0; i < total; i += 1) {
+    const isMatch = !normalized || (galleryItemNamesLower[i] || "").includes(normalized);
+    const card = galleryCardEls[i];
+    const shouldHide = !isMatch;
+    if (card.classList.contains("hidden") !== shouldHide) {
+      card.classList.toggle("hidden", shouldHide);
+    }
+    if (isMatch) {
+      if (firstMatchIndex === -1) firstMatchIndex = i;
+      matchCount += 1;
+    }
+  }
+
+  galleryFirstMatchIndex = firstMatchIndex;
+
+  if (!normalized) {
+    galleryCount.textContent = `${total} item${total === 1 ? "" : "s"}`;
+    galleryEmpty.classList.add("hidden");
+    galleryGrid.classList.remove("hidden");
+    return;
+  }
+
+  galleryCount.textContent = `${matchCount} of ${total}`;
+  if (matchCount === 0) {
+    galleryGrid.classList.add("hidden");
+    galleryEmpty.textContent = `No matches for "${trimmed}".`;
+    galleryEmpty.classList.remove("hidden");
+  } else {
+    galleryEmpty.classList.add("hidden");
+    galleryGrid.classList.remove("hidden");
+  }
+}
+
+function setGallerySearchOpen(open, { clear = false, focusToggle = false } = {}) {
+  gallerySearchOpen = open;
+  gallerySearchField?.classList.toggle("hidden", !open);
+  gallerySearchToggleBtn?.setAttribute("aria-expanded", String(open));
+
+  if (clear) {
+    gallerySearchQuery = "";
+    if (gallerySearchInput) gallerySearchInput.value = "";
+    applyGallerySearchFilter();
+  }
+
+  if (open) {
+    gallerySearchInput?.focus();
+    gallerySearchInput?.select();
+  } else if (focusToggle) {
+    gallerySearchToggleBtn?.focus();
+  }
+}
+
+function openFirstGallerySearchMatch() {
+  if (galleryFirstMatchIndex < 0) return;
+  clearGalleryJumpTarget();
+  runtime.setCurrentIndex(galleryFirstMatchIndex, { keepHistory: true });
+  viewerPanel.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 function handleThumbIntersect(entries) {
@@ -7651,6 +7745,34 @@ galleryJumpNextBtn.addEventListener("click", () => advanceGalleryJumpToActionSte
 // the UI; see returnToGalleryJumpSelectStep()'s own comment for the exact,
 // narrow contract this routes through.
 galleryJumpBackBtn.addEventListener("click", () => returnToGalleryJumpSelectStep());
+
+gallerySearchToggleBtn?.addEventListener("click", () => {
+  if (gallerySearchOpen) {
+    setGallerySearchOpen(false, { clear: true, focusToggle: true });
+  } else {
+    setGallerySearchOpen(true);
+  }
+});
+
+gallerySearchCloseBtn?.addEventListener("click", () => {
+  setGallerySearchOpen(false, { clear: true, focusToggle: true });
+});
+
+gallerySearchInput?.addEventListener("input", () => {
+  gallerySearchQuery = gallerySearchInput.value;
+  applyGallerySearchFilter();
+});
+
+gallerySearchInput?.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    openFirstGallerySearchMatch();
+  } else if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    setGallerySearchOpen(false, { clear: true, focusToggle: true });
+  }
+});
 
 galleryJumpModeFindBtn.addEventListener("click", () => {
   if (galleryJumpConfirmedIndex === null) return;
