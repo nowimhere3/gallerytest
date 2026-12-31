@@ -85,6 +85,10 @@ import {
 } from "./storage/app-preferences.js";
 import { MediaRuntime } from "./runtime/media-runtime.js";
 import {
+  SHUFFLE_MODE_LOOP,
+  SHUFFLE_MODE_TRUE_SHUFFLE,
+} from "./runtime/shuffle-selector.js";
+import {
   DEFAULT_ARCADE_ANIMATION_ORDER,
   renderArcadeAnimationOrderHelper,
   selectArcadeScene,
@@ -255,6 +259,8 @@ const intervalInput = document.getElementById("interval-input");
 const intervalDecreaseBtn = document.getElementById("interval-decrease-btn");
 const intervalIncreaseBtn = document.getElementById("interval-increase-btn");
 const shuffleInput = document.getElementById("shuffle-input");
+const shuffleModeSelect = document.getElementById("shuffle-mode-select");
+const shuffleModeHelper = document.getElementById("shuffle-mode-helper");
 const arcadeAnimationOrderSelect = document.getElementById("arcade-animation-order-select");
 const arcadeAnimationOrderHelper = document.getElementById("arcade-animation-order-helper");
 const arcadeAnimationsDetails = document.getElementById("arcade-animations-details");
@@ -3029,6 +3035,19 @@ function startMediaIdentitySeeding({ scope, rootId, items, rootName, handle, tok
   })();
 }
 
+function getCurrentShuffleSourceKey() {
+  if (currentSourceKind === "fsa" && activeLibraryRecord?.id) {
+    return `fsa:${activeLibraryRecord.id}`;
+  }
+  if ((currentSourceKind === "cassette" || currentSourceKind === "cassette-folder") && activeCassetteRecord?.id) {
+    return `${currentSourceKind}:${activeCassetteRecord.id}`;
+  }
+  if (currentSourceKind === "legacy" && activeLibraryRecord?.id) {
+    return `legacy:${activeLibraryRecord.id}`;
+  }
+  return `session:${currentSourceKind}:${libraryLoadGeneration}`;
+}
+
 function finishLoadingItems(items) {
   items.forEach((item) => {
     item.isFavorite = profileView.isFavorite(item.relativePath);
@@ -3038,6 +3057,7 @@ function finishLoadingItems(items) {
   });
 
   allItems = items;
+  runtime.setShuffleSource(getCurrentShuffleSourceKey());
   reloadRuntime({ randomizeInitial: shouldRandomizeInitialSelection() });
 }
 
@@ -4822,12 +4842,12 @@ function reloadRuntime({ preserveId, keepPlaying, randomizeInitial } = {}) {
   const visible = getVisibleItems();
 
   bumpGalleryGeneration();
-  runtime.load(visible);
+  runtime.load(visible, { preserveId });
 
   if (preserveId) {
     const idx = visible.findIndex((item) => item.id === preserveId);
-    if (idx >= 0) runtime.setCurrentIndex(idx);
-  } else if (randomizeInitial && visible.length > 1) {
+    if (idx >= 0 && !runtime.usesTrueShuffle) runtime.setCurrentIndex(idx);
+  } else if (randomizeInitial && visible.length > 1 && !runtime.usesTrueShuffle) {
     // Used whenever the visible media SET fundamentally changes — a fresh
     // library load, a View switch (All <-> Favorites), or a Type switch
     // (All/Images/Videos) — so the newly-filtered set doesn't always open
@@ -8048,6 +8068,21 @@ shuffleInput.addEventListener("change", () => {
   savePlaybackPreferences({ shuffle: shuffleInput.checked });
 });
 
+function updateShuffleModeHelper() {
+  if (!shuffleModeHelper || !shuffleModeSelect) return;
+  shuffleModeHelper.textContent =
+    shuffleModeSelect.value === SHUFFLE_MODE_LOOP
+      ? "Cycles through items using the previous Shuffle Loop order."
+      : "Shows every eligible photo, video, and GIF once per session before repeating.";
+}
+
+shuffleModeSelect?.addEventListener("change", () => {
+  const mode = shuffleModeSelect.value === SHUFFLE_MODE_LOOP ? SHUFFLE_MODE_LOOP : SHUFFLE_MODE_TRUE_SHUFFLE;
+  updateShuffleModeHelper();
+  runtime.setShuffleMode(mode);
+  savePlaybackPreferences({ shuffleMode: mode });
+});
+
 function updateArcadeAnimationOrderHelper() {
   renderArcadeAnimationOrderHelper(arcadeAnimationOrderHelper, arcadeAnimationOrderSelect.value);
 }
@@ -8673,6 +8708,7 @@ clearBtn.addEventListener("click", () => {
   libraryLoadGeneration += 1;
   stopAllPresentationAutomations();
   bumpGalleryGeneration();
+  runtime.setShuffleSource(null);
   runtime.clear();
   provider.dispose();
   fsaProvider.dispose(); // [FSA] whichever source was active, release it
@@ -11456,6 +11492,10 @@ function applyLoadedPreferences(preferences) {
 
   intervalInput.value = String(playback.intervalSeconds);
   shuffleInput.checked = playback.shuffle;
+  if (shuffleModeSelect) {
+    shuffleModeSelect.value = playback.shuffleMode === SHUFFLE_MODE_LOOP ? SHUFFLE_MODE_LOOP : SHUFFLE_MODE_TRUE_SHUFFLE;
+    updateShuffleModeHelper();
+  }
   arcadeAnimationOrderSelect.value = microArcade.animationOrder;
   arcadeAnimationOrder = microArcade.animationOrder;
   updateArcadeAnimationOrderHelper();

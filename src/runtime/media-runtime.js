@@ -1,7 +1,9 @@
 import {
   normalizeShuffleMode,
   selectNextShuffledIndex,
+  selectUnseenIndex,
   SHUFFLE_MODE_LOOP,
+  SHUFFLE_MODE_TRUE_SHUFFLE,
 } from "./shuffle-selector.js";
 
 const MAX_PLANNED_ITEMS = 6;
@@ -14,6 +16,9 @@ export class MediaRuntime {
   #shuffle = true;
   #shuffleMode = SHUFFLE_MODE_LOOP;
   #shufflePoolKey = null;
+  #shuffleSource = null;
+  #seenMedia = new Set();
+  #lastMediaKey = null;
   #plan = [];
   #planPoolKey = null;
   #advanceHeld = false;
@@ -129,14 +134,54 @@ export class MediaRuntime {
     this.#profile.toggleHidden(item.relativePath);
   }
 
-  load(items) {
+  setShuffleSource(source) {
+    if (source === this.#shuffleSource) return;
+    this.#shuffleSource = source;
+    this.#seenMedia.clear();
+    this.#lastMediaKey = null;
+    this.#clearPlan();
+  }
+
+  get usesTrueShuffle() {
+    return this.#shuffle && this.#shuffleMode === SHUFFLE_MODE_TRUE_SHUFFLE;
+  }
+
+  load(items, { preserveId } = {}) {
+    const previousItems = this.#items;
+    const previousKey = this.#mediaKey(this.getCurrentItem());
     this.#advanceHeld = false;
     this.stop();
     this.#items = Array.isArray(items) ? [...items] : [];
     this.#items.forEach((item) => this.#stampProfileFields(item));
+    if (this.usesTrueShuffle) {
+      const eligible = this.#visibleIndices();
+      this.#currentIndex = eligible.find((index) =>
+        this.#items[index].id === preserveId || (previousKey != null && this.#mediaKey(this.#items[index]) === previousKey)
+      ) ?? -1;
+      if (this.#currentIndex < 0) {
+        this.#currentIndex = this.#takeTrueShuffle(eligible);
+        this.#resetHistory();
+      } else {
+        const byKey = new Map(this.#items.map((item, index) => [this.#mediaKey(item), index]));
+        let cursor = -1;
+        this.#history = this.#history.flatMap((index, position) => {
+          const mapped = byKey.get(this.#mediaKey(previousItems[index]));
+          if (mapped === undefined) return [];
+          if (position <= this.#historyCursor) cursor += 1;
+          return [mapped];
+        });
+        this.#historyCursor = cursor;
+        if (this.#history[cursor] !== this.#currentIndex) this.#resetHistory();
+        this.#clearPlan();
+      }
+      this.#markMediaSeen();
+      this.#emit();
+      return;
+    }
     this.#currentIndex = this.#items.length ? 0 : -1;
     this.#resetHistory();
     this.#advanceIfCurrentHidden();
+    this.#markMediaSeen();
     this.#emit();
   }
 
@@ -191,6 +236,7 @@ export class MediaRuntime {
 
   setShuffle(enabled) {
     this.#shuffle = Boolean(enabled);
+    this.#markMediaSeen();
     this.#clearPlan();
     this.#emit();
   }
@@ -202,6 +248,7 @@ export class MediaRuntime {
     const normalized = normalizeShuffleMode(mode);
     if (normalized === this.#shuffleMode) return;
     this.#shuffleMode = normalized;
+    this.#markMediaSeen();
     this.#shufflePoolKey = null;
     this.#clearPlan();
     this.#visitedShuffleIndices = this.#currentIndex >= 0 ? new Set([this.#currentIndex]) : new Set();
@@ -210,6 +257,7 @@ export class MediaRuntime {
 
   setLoop(enabled) {
     this.#loop = Boolean(enabled);
+    if (this.usesTrueShuffle) this.#clearPlan();
     this.#emit();
   }
 
@@ -228,9 +276,10 @@ export class MediaRuntime {
     if (index < 0 || index >= this.#items.length) return;
 
     this.#currentIndex = index;
+    this.#markMediaSeen();
     this.#clearPlan();
 
-    if (keepHistory) {
+    if (keepHistory || this.usesTrueShuffle) {
       this.#history.splice(this.#historyCursor + 1);
       // Re-picking the item already at the head would add a duplicate entry
       // that previous() would then have to step over twice.
@@ -310,7 +359,14 @@ export class MediaRuntime {
     } else if (wasCurrent) {
       // The removed item's slot is now occupied by whatever followed it,
       // which is where the user should be standing.
-      this.#currentIndex = Math.min(removedIndex, this.#items.length - 1);
+      this.#currentIndex = this.usesTrueShuffle
+        ? this.#takeTrueShuffle(this.#visibleIndices())
+        : Math.min(removedIndex, this.#items.length - 1);
+      if (this.#currentIndex < 0) {
+        this.stop();
+        this.#emit();
+        return true;
+      }
       // Record that position as the newest visit so Back steps to the entry
       // before the removed item rather than two entries before it.
       if (this.#history[this.#historyCursor] !== this.#currentIndex) {
@@ -324,6 +380,7 @@ export class MediaRuntime {
     }
 
     this.#capHistory();
+    this.#markMediaSeen();
     this.#scheduleAdvance();
     this.#emit();
     return true;
@@ -332,7 +389,7 @@ export class MediaRuntime {
   next() {
     if (!this.#items.length) return;
 
-    if (this.#shuffle && this.#items.length > 1) {
+    if (this.usesTrueShuffle || (this.#shuffle && this.#items.length > 1)) {
       // Walk any existing forward ("Redo") history first, skipping entries
       // that are now hidden — an item can be hidden after it was visited.
       let cursor = this.#historyCursor;
@@ -342,6 +399,7 @@ export class MediaRuntime {
         if (this.#isItemVisible(this.#items[candidateIndex])) {
           this.#historyCursor = cursor;
           this.#currentIndex = candidateIndex;
+          if (this.usesTrueShuffle) this.#lastMediaKey = this.#mediaKey(this.getCurrentItem());
           this.#navigationStep += 1;
           this.#scheduleAdvance();
           this.#emit();
@@ -363,6 +421,39 @@ export class MediaRuntime {
         return;
       }
 
+      const nextIndex = this.usesTrueShuffle
+        ? this.#takeTrueShuffle(eligibleIndices)
+        : this.#takeLegacyShuffle(eligibleIndices);
+      if (nextIndex < 0) {
+        this.stop();
+        return;
+      }
+
+      this.#currentIndex = nextIndex;
+      this.#markMediaSeen();
+      this.#history.push(nextIndex);
+      this.#historyCursor = this.#history.length - 1;
+      this.#visitedShuffleIndices.add(nextIndex);
+      this.#capHistory();
+      this.#navigationStep += 1;
+      this.#scheduleAdvance();
+      this.#emit();
+      return;
+    }
+
+    const targetIndex = this.#findVisibleForward(this.#currentIndex);
+    if (targetIndex === -1) {
+      this.stop();
+      return;
+    }
+    this.#currentIndex = targetIndex;
+    this.#markMediaSeen();
+    this.#navigationStep += 1;
+    this.#scheduleAdvance();
+    this.#emit();
+  }
+
+  #takeLegacyShuffle(eligibleIndices) {
       // [PLAYBACK / SHUFFLE-MODES / SHUFFLE-LOOP]
       // A membership change starts a fresh cycle. The key is transient and
       // derived from the runtime-owned eligible pool; nothing is persisted.
@@ -392,33 +483,7 @@ export class MediaRuntime {
         nextIndex = selection.nextIndex;
         this.#visitedShuffleIndices = new Set(selection.visitedIndices);
       }
-      if (nextIndex === null) return;
-
-      this.#currentIndex = nextIndex;
-      this.#history.push(nextIndex);
-      this.#historyCursor = this.#history.length - 1;
-      this.#visitedShuffleIndices.add(nextIndex);
-      this.#capHistory();
-      this.#navigationStep += 1;
-
-      this.#scheduleAdvance();
-      this.#emit();
-      return;
-    }
-
-    const targetIndex = this.#findVisibleForward(this.#currentIndex);
-
-    if (targetIndex === -1) {
-      // No visible item ahead (and either not looping, or every item is
-      // hidden) — stop gracefully instead of advancing onto nothing.
-      this.stop();
-      return;
-    }
-
-    this.#currentIndex = targetIndex;
-    this.#navigationStep += 1;
-    this.#scheduleAdvance();
-    this.#emit();
+      return nextIndex ?? -1;
   }
 
   previous() {
@@ -435,6 +500,7 @@ export class MediaRuntime {
         if (this.#isItemVisible(this.#items[candidateIndex])) {
           this.#historyCursor = cursor;
           this.#currentIndex = candidateIndex;
+          if (this.usesTrueShuffle) this.#lastMediaKey = this.#mediaKey(this.getCurrentItem());
           this.#navigationStep -= 1;
           this.#scheduleAdvance();
           this.#emit();
@@ -452,6 +518,7 @@ export class MediaRuntime {
 
     this.#navigationStep -= 1;
     this.#currentIndex = targetIndex;
+    this.#markMediaSeen();
     this.#scheduleAdvance();
     this.#emit();
   }
@@ -521,6 +588,7 @@ export class MediaRuntime {
 
     const eligibleIndices = this.#visibleIndices();
     if (eligibleIndices.length < 2) return [];
+    if (this.usesTrueShuffle) return this.#planTrueShuffle(eligibleIndices, requested);
     const poolKey = this.#poolKey(eligibleIndices);
 
     if (poolKey !== this.#shufflePoolKey) {
@@ -561,6 +629,58 @@ export class MediaRuntime {
   #isCurrentItemVideo() {
     const item = this.getCurrentItem();
     return Boolean(item && item.kind === "video");
+  }
+
+  #mediaKey(item) {
+    return item?.relativePath || item?.id;
+  }
+
+  #markMediaSeen() {
+    if (this.#shuffleMode !== SHUFFLE_MODE_TRUE_SHUFFLE || !this.#isItemVisible(this.getCurrentItem())) return;
+    this.#lastMediaKey = this.#mediaKey(this.getCurrentItem());
+    this.#seenMedia.add(this.#lastMediaKey);
+  }
+
+  #trueShufflePool(indices) {
+    return indices.map((index) => ({ index, key: this.#mediaKey(this.#items[index]) }));
+  }
+
+  #takeTrueShuffle(indices) {
+    const eligible = this.#trueShufflePool(indices);
+    const planned = this.#plan.length && this.#planPoolKey === this.#poolKey(indices);
+    if (!planned) this.#clearPlan();
+    const choice = planned ? this.#plan.shift() : selectUnseenIndex({
+      eligible, seen: this.#seenMedia, lastKey: this.#lastMediaKey, loop: this.#loop, random: this.#random,
+    });
+    if (!choice) return -1;
+    if (choice.restart) eligible.forEach(({ key }) => this.#seenMedia.delete(key));
+    return choice.index;
+  }
+
+  #planTrueShuffle(indices, requested) {
+    const eligible = this.#trueShufflePool(indices);
+    const poolKey = this.#poolKey(indices);
+    if (this.#planPoolKey !== poolKey) {
+      this.#clearPlan();
+      this.#planPoolKey = poolKey;
+    }
+    if (this.#plan.length < requested) {
+      const seen = new Set(this.#seenMedia);
+      let lastKey = this.#lastMediaKey;
+      const simulate = ({ index, restart }) => {
+        if (restart) eligible.forEach(({ key }) => seen.delete(key));
+        lastKey = this.#mediaKey(this.#items[index]);
+        seen.add(lastKey);
+      };
+      this.#plan.forEach(simulate);
+      while (this.#plan.length < requested) {
+        const choice = selectUnseenIndex({ eligible, seen, lastKey, loop: this.#loop, random: this.#random });
+        if (!choice) break;
+        this.#plan.push(choice);
+        simulate(choice);
+      }
+    }
+    return this.#plan.slice(0, requested).map(({ index }) => this.#items[index]);
   }
 
   // ---- Hidden Media (Phase 4 — Presentation Filter) ---------------------
@@ -647,9 +767,12 @@ export class MediaRuntime {
     const item = this.getCurrentItem();
     if (!item || !item.isHidden) return;
 
-    const targetIndex = this.#findAnyVisibleIndex(this.#currentIndex);
+    const targetIndex = this.usesTrueShuffle
+      ? this.#takeTrueShuffle(this.#visibleIndices())
+      : this.#findAnyVisibleIndex(this.#currentIndex);
 
     if (targetIndex === -1) {
+      if (this.usesTrueShuffle) this.#currentIndex = -1;
       // Every loaded item is hidden — stop gracefully (Scenario 7). The
       // UI checks state.hasVisibleItems to show an appropriate message
       // rather than rendering this now-hidden current item.
@@ -658,6 +781,7 @@ export class MediaRuntime {
     }
 
     this.#currentIndex = targetIndex;
+    this.#markMediaSeen();
 
     // Keep shuffle history consistent with a normal forced move, so Back
     // still behaves sensibly afterward.

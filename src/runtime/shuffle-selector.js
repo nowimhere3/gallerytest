@@ -1,8 +1,18 @@
 export const SHUFFLE_MODE_TRUE_RANDOM = "true-random";
 export const SHUFFLE_MODE_LOOP = "shuffle-loop";
+export const SHUFFLE_MODE_TRUE_SHUFFLE = "true-shuffle";
 
 export function normalizeShuffleMode(value) {
+  if (value === SHUFFLE_MODE_TRUE_SHUFFLE) return value;
   return value === SHUFFLE_MODE_TRUE_RANDOM ? SHUFFLE_MODE_TRUE_RANDOM : SHUFFLE_MODE_LOOP;
+}
+
+export function selectUnseenIndex({ eligible, seen, lastKey, loop, random }) {
+  const unseen = eligible.filter(({ key }) => !seen.has(key));
+  if (unseen.length) return { index: pick(unseen, random).index, restart: false };
+  if (!loop || !eligible.length) return null;
+  const pool = eligible.filter(({ key }) => key !== lastKey);
+  return { index: pick(pool.length ? pool : eligible, random).index, restart: true };
 }
 
 function pick(pool, random) {

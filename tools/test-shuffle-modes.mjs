@@ -4,6 +4,7 @@ import {
   selectNextShuffledIndex,
   SHUFFLE_MODE_LOOP,
   SHUFFLE_MODE_TRUE_RANDOM,
+  SHUFFLE_MODE_TRUE_SHUFFLE,
 } from "../src/runtime/shuffle-selector.js";
 
 let assertions = 0;
@@ -87,12 +88,15 @@ assert(manual.getState().currentIndex === autoplay.getState().currentIndex, "man
 installFakeIndexedDB();
 const Preferences = await import("../src/storage/app-preferences.js");
 let preferences = await Preferences.loadPreferences();
-assert(preferences.playback.shuffleMode === SHUFFLE_MODE_LOOP, "missing preference preserves shipped Shuffle Loop behavior");
-await Preferences.savePlaybackPreferences({ shuffleMode: SHUFFLE_MODE_TRUE_RANDOM });
+assert(preferences.playback.shuffleMode === SHUFFLE_MODE_TRUE_SHUFFLE, "missing preference defaults to True Shuffle");
+await Preferences.savePlaybackPreferences({ shuffleMode: SHUFFLE_MODE_LOOP });
 preferences = await Preferences.loadPreferences();
-assert(preferences.playback.shuffleMode === SHUFFLE_MODE_TRUE_RANDOM, "True Shuffle preference persists");
+assert(preferences.playback.shuffleMode === SHUFFLE_MODE_LOOP, "explicit Legacy Shuffle preference persists");
+await Preferences.savePlaybackPreferences({ shuffleMode: SHUFFLE_MODE_TRUE_SHUFFLE });
+preferences = await Preferences.loadPreferences();
+assert(preferences.playback.shuffleMode === SHUFFLE_MODE_TRUE_SHUFFLE, "explicit True Shuffle preference persists");
 await Preferences.savePlaybackPreferences({ shuffleMode: "unknown-mode" });
 preferences = await Preferences.loadPreferences();
-assert(preferences.playback.shuffleMode === SHUFFLE_MODE_LOOP, "invalid stored mode normalizes to compatibility default");
+assert(preferences.playback.shuffleMode === SHUFFLE_MODE_TRUE_SHUFFLE, "invalid stored mode normalizes to True Shuffle default");
 
 console.log(`shuffle modes: ${assertions} assertions passed`);

@@ -10,6 +10,10 @@
 //
 // One module owns this database; callers (main.js) never call
 // indexedDB.open() directly for this data.
+import {
+  SHUFFLE_MODE_LOOP,
+  SHUFFLE_MODE_TRUE_SHUFFLE,
+} from "../runtime/shuffle-selector.js";
 const DATABASE_NAME = "loop-browser-gallery-preferences";
 const DATABASE_VERSION = 1;
 const STORE_NAME = "preferences";
@@ -19,9 +23,10 @@ const DEFAULT_PLAYBACK = {
   intervalSeconds: 5,
   shuffle: true,
   // [PLAYBACK / SHUFFLE-MODES / PREFERENCE]
-  // Compatibility default: this is the non-repeating cycle Browser Gallery
-  // shipped before the preference existed.
-  shuffleMode: "shuffle-loop",
+  // Default to True Shuffle unless the user explicitly chooses Legacy Shuffle
+  // in Advanced Settings.
+  shuffleMode: SHUFFLE_MODE_TRUE_SHUFFLE,
+  shuffleModeExplicit: false,
   skipDuplicates: false,
   loopPlaylist: true,
   // [UI-REDESIGN / Stage 3] `fillPanel: true` retired with the checkbox it
@@ -188,8 +193,9 @@ function bool(value, fallback) {
   return typeof value === "boolean" ? value : fallback;
 }
 
-function shuffleMode(value) {
-  return value === "true-random" ? "true-random" : "shuffle-loop";
+function shuffleMode(value, explicit) {
+  if (!explicit) return SHUFFLE_MODE_TRUE_SHUFFLE;
+  return value === SHUFFLE_MODE_LOOP ? SHUFFLE_MODE_LOOP : SHUFFLE_MODE_TRUE_SHUFFLE;
 }
 
 // [STARTUP-MEDIA / N6-4] [STREAMLOOP-INTEGRATION / N6-9] Any unrecognized
@@ -320,13 +326,16 @@ function normalizeRecord(raw) {
     source.streamloopIntegration && typeof source.streamloopIntegration === "object" ? source.streamloopIntegration : {};
   const legacyStreamloopAutoFillPanel = bool(streamloopIntegrationSource.autoFillPanel, DEFAULT_STARTUP_POLICY.autoFillPanel);
 
+  const shuffleModeExplicit = bool(playbackSource.shuffleModeExplicit, DEFAULT_PLAYBACK.shuffleModeExplicit);
+
   return {
     id: RECORD_ID,
     schemaVersion: 1,
     playback: {
       intervalSeconds: clampInterval(playbackSource.intervalSeconds ?? DEFAULT_PLAYBACK.intervalSeconds),
       shuffle: bool(playbackSource.shuffle, DEFAULT_PLAYBACK.shuffle),
-      shuffleMode: shuffleMode(playbackSource.shuffleMode),
+      shuffleMode: shuffleMode(playbackSource.shuffleMode, shuffleModeExplicit),
+      shuffleModeExplicit,
       skipDuplicates: bool(playbackSource.skipDuplicates, DEFAULT_PLAYBACK.skipDuplicates),
       loopPlaylist: bool(playbackSource.loopPlaylist, DEFAULT_PLAYBACK.loopPlaylist),
       // [UI-REDESIGN / Stage 3] `fillPanel` is intentionally absent — see
@@ -456,7 +465,11 @@ function savePartial(section, partial) {
 }
 
 export function savePlaybackPreferences(partial) {
-  return savePartial("playback", partial);
+  const nextPartial =
+    partial && typeof partial === "object" && "shuffleMode" in partial
+      ? { ...partial, shuffleModeExplicit: true }
+      : partial;
+  return savePartial("playback", nextPartial);
 }
 
 export function savePresentationPreferences(partial) {
